@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { supabase } from '$lib/supabase';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import type { Ticket, ProcessedOrder } from '../pastDueAccounts';
 	import { updateTicket } from '../ticketTracking';
 	import {

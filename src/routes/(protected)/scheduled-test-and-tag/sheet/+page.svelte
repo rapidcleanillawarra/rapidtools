@@ -4,7 +4,7 @@
 	import { page } from '$app/stores';
 	import { base } from '$app/paths';
 	import { get } from 'svelte/store';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { schedulesStore, type Schedule } from '../stores';
 	import { getCompanyById, loadCompanies } from '../companies/utils';
 	import CompanyCombobox from '../CompanyCombobox.svelte';

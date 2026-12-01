@@ -11,7 +11,7 @@
   } from '$lib/services/workshop';
   import { toastError, toastSuccess } from '$lib/utils/toast';
   import PhotoViewer from '$lib/components/PhotoViewer.svelte';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { userProfile } from '$lib/userProfile';
   import { get } from 'svelte/store';
 

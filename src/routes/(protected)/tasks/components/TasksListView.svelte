@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { userProfile } from '$lib/userProfile';
 	import {
 		groupedTasks,

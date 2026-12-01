@@ -4,7 +4,7 @@
 	import { base } from '$app/paths';
 	import { assetPrintTagStorageKey } from '$lib/assetPrintTagStorage';
 	import { supabase } from '$lib/supabase';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { userProfile } from '$lib/userProfile';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
 

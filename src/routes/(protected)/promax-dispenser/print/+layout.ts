@@ -2,7 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import type { LayoutLoad } from './$types';
 import { browser } from '$app/environment';
 import { base } from '$app/paths';
-import { waitForAuth } from '$lib/firebase';
+import { waitForAuth } from '$lib/auth';
 
 export const ssr = false;
 

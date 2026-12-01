@@ -22,10 +22,13 @@
 		$page.url.pathname === base + '/workshop/deliveries' ||
 		$page.url.pathname.startsWith(base + '/workshop/deliveries/');
 
-	// Login / landing: full-bleed, no sidebar offset
+	// Login / landing & public auth pages: full-bleed, no sidebar offset
 	$: isLoginPage = $page.url.pathname === base + '/' || $page.url.pathname === base;
+	$: isPublicAuthPage =
+		$page.url.pathname === base + '/auth' || $page.url.pathname.startsWith(base + '/auth/');
 
-	$: hideAppChrome = isPrintPage || isPromaxPage || isDeliveriesPage || isLoginPage;
+	$: hideAppChrome =
+		isPrintPage || isPromaxPage || isDeliveriesPage || isLoginPage || isPublicAuthPage;
 
 	// Calculate sidebar width - only apply on desktop, not on chrome-hidden pages
 	$: sidebarWidth = hideAppChrome ? '0' : (isDesktop ? (sidebarMinimized ? '80px' : '280px') : '0');

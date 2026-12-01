@@ -1,7 +1,7 @@
 // Workshop service for Supabase operations
 import { supabase } from '$lib/supabase';
 import type { Customer } from './customers';
-import { currentUser } from '$lib/firebase';
+import { currentUser } from '$lib/auth';
 import { get } from 'svelte/store';
 import { fetchUserProfile } from '$lib/userProfile';
 

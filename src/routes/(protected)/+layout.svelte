@@ -2,12 +2,11 @@
   import { browser } from '$app/environment';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
-  import { currentUser, isLoadingAuth } from '$lib/firebase';
-  import type { User } from 'firebase/auth';
+  import { currentUser, isLoadingAuth, type AuthUser } from '$lib/auth';
   import { onDestroy } from 'svelte';
 
   let isLoading = true;
-  let user: User | null = null;
+  let user: AuthUser | null = null;
   let redirectStarted = false;
 
   const unsubAuth = isLoadingAuth.subscribe((loading) => {

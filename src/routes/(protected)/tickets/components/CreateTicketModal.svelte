@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { get } from 'svelte/store';
 	import { createTicket } from '../tickets';
 	import { toastSuccess, toastError } from '$lib/utils/toast';

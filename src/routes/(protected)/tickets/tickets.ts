@@ -1,5 +1,5 @@
 import { supabase } from '$lib/supabase';
-import { currentUser } from '$lib/firebase';
+import { currentUser } from '$lib/auth';
 import { get } from 'svelte/store';
 
 // Ticket interface matching the database schema

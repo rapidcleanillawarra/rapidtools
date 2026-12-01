@@ -26,7 +26,7 @@
 		createEmptyMachineHourMeterFields
 	} from './shared_storage';
 	import { supabase } from '$lib/supabase';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { get } from 'svelte/store';
 
 	const LOGO_URL = `${base}/company_logo_white.webp`;

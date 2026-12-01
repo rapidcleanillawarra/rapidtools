@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { userProfile } from '$lib/userProfile';
 	import {
 		calculateBalancesFromOrders,

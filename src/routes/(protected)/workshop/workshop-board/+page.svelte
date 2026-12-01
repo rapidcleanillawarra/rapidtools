@@ -18,7 +18,7 @@
     type WorkshopRecord
   } from '$lib/services/workshop';
   import { toastError, toastSuccess } from '$lib/utils/toast';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { userProfile } from '$lib/userProfile';
 
   import PhotoViewer from '$lib/components/PhotoViewer.svelte';

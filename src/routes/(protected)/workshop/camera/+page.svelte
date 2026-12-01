@@ -5,7 +5,7 @@
   import { goto } from '$app/navigation';
   import { createWorkshop } from '$lib/services/workshop';
   import { toastSuccess, toastError } from '$lib/utils/toast';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { get } from 'svelte/store';
 
   type PhotoItem = { file: File; url: string };

@@ -4,7 +4,7 @@
 	import { supabase } from '$lib/supabase';
 	import { parseDate } from '../pastDueAccounts';
 	import { formatSydneyDisplay, isUtcIsoPast } from '../utils/dueDate';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import DeleteConfirmationModal from '$lib/components/DeleteConfirmationModal.svelte';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
 

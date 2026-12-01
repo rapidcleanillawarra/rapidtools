@@ -3,14 +3,13 @@
 	import { base } from '$app/paths';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { currentUser, isLoadingAuth } from '$lib/firebase';
+	import { currentUser, isLoadingAuth, type AuthUser } from '$lib/auth';
 	import { supabase } from '$lib/supabase';
 	import { userProfile, type UserProfile, fetchUserProfile } from '$lib/userProfile';
-	import type { User } from 'firebase/auth';
 	import AssetFilesSection from '$lib/assets/AssetFilesSection.svelte';
 	import { uploadFilesForAsset, revokeStagedPreviews } from '$lib/assets/assetStorage';
 
-	let currentAuthUser: User | null = null;
+	let currentAuthUser: AuthUser | null = null;
 	let currentIsLoadingAuth = true;
 	let currentProfile: UserProfile | null = null;
 	let isLoadingProfile = false;

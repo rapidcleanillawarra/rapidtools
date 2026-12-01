@@ -4,7 +4,7 @@
   import Select from 'svelte-select';
   import { db } from '$lib/firebase';
   import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { userProfile, type UserProfile } from '$lib/userProfile';
   import {
     revokeProductImagePreviews,

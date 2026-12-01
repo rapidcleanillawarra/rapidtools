@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser, type AuthUser } from '$lib/auth';
 	import { supabase } from '$lib/supabase';
 	import type { ProcessedOrder } from '../pastDueAccounts';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
@@ -26,7 +26,7 @@
 	let isLoading = false;
 	let usersLoading = false;
 	let availableUsers: { email: string; full_name: string }[] = [];
-	let user: import('firebase/auth').User | null = null;
+	let user: AuthUser | null = null;
 
 	// Subscribe to current user
 	currentUser.subscribe((value) => {

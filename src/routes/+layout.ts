@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import type { LayoutLoad } from './$types';
-import { currentUser, isLoadingAuth } from '$lib/firebase';
+import { currentUser, isLoadingAuth } from '$lib/auth';
 import { get } from 'svelte/store';
 
 export const load: LayoutLoad = async () => {

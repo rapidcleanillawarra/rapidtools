@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { supabase } from '$lib/supabase';
-import { currentUser } from '$lib/firebase';
+import { currentUser } from '$lib/auth';
 import { userProfile } from '$lib/userProfile';
 import type { SelectOption, MultiSelectOption, PricingSession } from './types';
 

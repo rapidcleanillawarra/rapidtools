@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fade, slide } from 'svelte/transition';
-	import { currentUser, logoutUser } from '$lib/firebase';
+	import { currentUser, logoutUser, type AuthUser } from '$lib/auth';
 	import { page } from '$app/stores';
 	import { base } from '$app/paths';
 	import { userProfile, type UserProfile, fetchUserProfile } from '$lib/userProfile';
@@ -154,13 +154,13 @@
 	}
 
 	// User state
-	let user: import('firebase/auth').User | null = null;
+	let user: AuthUser | null = null;
 	let profile: UserProfile | null = null;
 
 	const unsubCurrentUser = currentUser.subscribe((value) => {
 		user = value;
 		if (value) {
-			loadUserProfile(value.uid);
+			loadUserProfile(value.id, value.email);
 		} else {
 			profile = null;
 		}
@@ -170,9 +170,9 @@
 		profile = value;
 	});
 
-	async function loadUserProfile(uid: string) {
+	async function loadUserProfile(uid: string, email?: string | null) {
 		try {
-			await fetchUserProfile(uid);
+			await fetchUserProfile(uid, email);
 		} catch (error) {
 			console.error('Error loading profile:', error);
 		}

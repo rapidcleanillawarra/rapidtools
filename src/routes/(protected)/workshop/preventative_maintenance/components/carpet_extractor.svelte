@@ -42,7 +42,7 @@
 	import MachineInformationSection from './MachineInformationSection.svelte';
 	import { type WorkshopOrderOption } from './WorkshopOrderCombobox.svelte';
 	import { supabase } from '$lib/supabase';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { get } from 'svelte/store';
 
 	interface Props {

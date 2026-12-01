@@ -3,7 +3,7 @@
   import { base } from '$app/paths';
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { supabase } from '$lib/supabase';
 
   type Row = { sku: string; percentDiscount: string; productDiscount: string; price: string };

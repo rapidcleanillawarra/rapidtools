@@ -2,11 +2,11 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { browser } from '$app/environment';
-  import { currentUser, isLoadingAuth } from '$lib/firebase';
+  import { base } from '$app/paths';
+  import { currentUser, isLoadingAuth, type AuthUser } from '$lib/auth';
   import { userProfile, type UserProfile, fetchUserProfile, updateUserProfile } from '$lib/userProfile';
-  import type { User } from 'firebase/auth';
 
-  let currentAuthUser: User | null = null;
+  let currentAuthUser: AuthUser | null = null;
   let currentIsLoadingAuth: boolean = true;
   let currentProfile: UserProfile | null = null;
   let isLoadingProfile = false;
@@ -20,17 +20,17 @@
   const unsubCurrentUser = currentUser.subscribe(value => {
     currentAuthUser = value;
     if (browser && !currentIsLoadingAuth && !currentAuthUser) {
-      goto('/', { replaceState: true });
+      goto(base + '/', { replaceState: true });
     }
     if (value) {
-      loadUserProfile(value.uid);
+      loadUserProfile(value.id, value.email);
     }
   });
 
   const unsubIsLoadingAuth = isLoadingAuth.subscribe(value => {
     currentIsLoadingAuth = value;
     if (browser && !value && !currentAuthUser) {
-      goto('/', { replaceState: true });
+      goto(base + '/', { replaceState: true });
     }
   });
 
@@ -42,11 +42,11 @@
     }
   });
 
-  async function loadUserProfile(uid: string) {
+  async function loadUserProfile(uid: string, email?: string | null) {
     isLoadingProfile = true;
     profileError = null;
     try {
-      await fetchUserProfile(uid);
+      await fetchUserProfile(uid, email);
     } catch (error) {
       console.error('Error loading profile:', error);
       profileError = 'Failed to load user profile';
@@ -56,7 +56,7 @@
   }
 
   async function handleProfileUpdate() {
-    if (!currentAuthUser || !currentProfile) return;
+    if (!currentAuthUser) return;
     
     if (!firstName.trim() || !lastName.trim()) {
       profileError = 'Please fill in both first and last name';
@@ -68,8 +68,9 @@
     updateSuccess = false;
     
     try {
-      await updateUserProfile(currentAuthUser.uid, {
-        ...currentProfile,
+      await updateUserProfile(currentAuthUser.id, {
+        ...(currentProfile ?? {}),
+        email: currentAuthUser.email || currentProfile?.email || '',
         firstName: firstName.trim(),
         lastName: lastName.trim()
       });
@@ -86,7 +87,7 @@
 
   onMount(() => {
     if (browser && !currentIsLoadingAuth && !currentAuthUser) {
-      goto('/', { replaceState: true });
+      goto(base + '/', { replaceState: true });
     }
     return () => {
       unsubCurrentUser();
@@ -103,7 +104,7 @@
 <div class="edit-profile-container">
   {#if currentIsLoadingAuth || isLoadingProfile}
     <p>Loading...</p>
-  {:else if currentAuthUser && currentProfile}
+  {:else if currentAuthUser}
     <div class="edit-profile-section">
       <h2 class="text-xl font-semibold mb-4">Edit Your Profile</h2>
       
@@ -150,7 +151,7 @@
           <button
             type="button"
             class="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300 transition-colors"
-            on:click={() => goto('/dashboard')}
+            on:click={() => goto(base + '/dashboard')}
           >
             Cancel
           </button>

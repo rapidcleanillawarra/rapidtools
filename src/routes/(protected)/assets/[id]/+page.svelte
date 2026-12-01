@@ -5,11 +5,10 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { currentUser, isLoadingAuth } from '$lib/firebase';
+	import { currentUser, isLoadingAuth, type AuthUser } from '$lib/auth';
 	import { supabase } from '$lib/supabase';
 	import { userProfile, type UserProfile, fetchUserProfile } from '$lib/userProfile';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
-	import type { User } from 'firebase/auth';
 	import AssetFilesSection from '$lib/assets/AssetFilesSection.svelte';
 	import {
 		listAssetFileRows,
@@ -19,7 +18,7 @@
 		type AssetFileRow
 	} from '$lib/assets/assetStorage';
 
-	let currentAuthUser = $state<User | null>(null);
+	let currentAuthUser = $state<AuthUser | null>(null);
 	let currentIsLoadingAuth = $state(true);
 	let currentProfile = $state<UserProfile | null>(null);
 	let isLoadingProfile = false;

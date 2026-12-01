@@ -2,34 +2,55 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
-  import { currentUser, isLoadingAuth, authError, loginWithEmailPassword } from '$lib/firebase';
+  import {
+    currentUser,
+    isLoadingAuth,
+    authError,
+    isPasswordRecovery,
+    loginWithEmailPassword,
+    type AuthUser
+  } from '$lib/auth';
 
   let email = $state('');
   let password = $state('');
   let isSubmitting = $state(false);
   let localError = $state('');
 
-  let currentAuthUser = $state<import('firebase/auth').User | null>(null);
+  let currentAuthUser = $state<AuthUser | null>(null);
   let currentIsLoadingAuth = $state(true);
   let currentAuthError = $state<Error | null | unknown>(null);
+  let currentIsRecovery = $state(false);
 
-  const unsubCurrentUser = currentUser.subscribe(value => {
+  function redirectIfAuthenticated() {
+    if (currentIsLoadingAuth) return;
+    if (currentIsRecovery) {
+      goto(base + '/auth/reset-password', { replaceState: true });
+      return;
+    }
+    if (currentAuthUser) {
+      goto(base + '/dashboard', { replaceState: true });
+    }
+  }
+
+  const unsubCurrentUser = currentUser.subscribe((value) => {
     currentAuthUser = value;
-    if (currentAuthUser && !currentIsLoadingAuth) {
-      goto(base + '/dashboard', { replaceState: true });
-    }
+    redirectIfAuthenticated();
   });
 
-  const unsubIsLoadingAuth = isLoadingAuth.subscribe(value => {
+  const unsubIsLoadingAuth = isLoadingAuth.subscribe((value) => {
     currentIsLoadingAuth = value;
-    // If loading finishes and user is authenticated, redirect.
-    if (!currentIsLoadingAuth && currentAuthUser) {
-      goto(base + '/dashboard', { replaceState: true });
-    }
+    redirectIfAuthenticated();
   });
 
-  const unsubAuthError = authError.subscribe(value => {
+  const unsubAuthError = authError.subscribe((value) => {
     currentAuthError = value;
+  });
+
+  const unsubRecovery = isPasswordRecovery.subscribe((value) => {
+    currentIsRecovery = value;
+    if (value) {
+      redirectIfAuthenticated();
+    }
   });
 
   function mapAuthError(error: unknown): string {
@@ -37,27 +58,40 @@
       typeof error === 'object' && error !== null && 'code' in error
         ? String((error as { code: string }).code)
         : '';
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status: number }).status)
+        : 0;
     const message =
       typeof error === 'object' && error !== null && 'message' in error
         ? String((error as { message: string }).message)
         : '';
 
-    switch (code) {
-      case 'auth/wrong-password':
-      case 'auth/invalid-credential':
-      case 'auth/invalid-login-credentials':
-        return 'Email or password is incorrect. Please try again.';
-      case 'auth/user-not-found':
-        return 'No account found for that email.';
-      case 'auth/too-many-requests':
-        return 'Too many attempts. Please wait a moment and try again.';
-      case 'auth/invalid-email':
-        return 'Please enter a valid email address.';
-      case 'auth/user-disabled':
-        return 'This account has been disabled. Contact an administrator.';
-      default:
-        return message || 'Something went wrong. Please try again.';
+    const normalizedMsg = message.toLowerCase();
+
+    if (
+      code === 'invalid_credentials' ||
+      normalizedMsg.includes('invalid login credentials')
+    ) {
+      return 'Email or password is incorrect. Please try again.';
     }
+    if (code === 'email_not_confirmed' || normalizedMsg.includes('email not confirmed')) {
+      return 'Please confirm your email address before signing in.';
+    }
+    if (
+      code === 'over_request_rate_limit' ||
+      code === 'too_many_requests' ||
+      status === 429
+    ) {
+      return 'Too many attempts. Please wait a moment and try again.';
+    }
+    if (code === 'validation_failed' || normalizedMsg.includes('invalid format')) {
+      return 'Please enter a valid email address.';
+    }
+    if (code === 'user_banned' || normalizedMsg.includes('user is banned')) {
+      return 'This account has been disabled. Contact an administrator.';
+    }
+    return message || 'Something went wrong. Please try again.';
   }
 
   async function handleLogin(event: Event) {
@@ -84,14 +118,12 @@
   );
 
   onMount(() => {
-    // Initial check in case auth state is already resolved
-    if (!currentIsLoadingAuth && currentAuthUser) {
-      goto(base + '/dashboard', { replaceState: true });
-    }
+    redirectIfAuthenticated();
     return () => {
       unsubCurrentUser();
       unsubIsLoadingAuth();
       unsubAuthError();
+      unsubRecovery();
     };
   });
 </script>
@@ -153,7 +185,10 @@
             </div>
 
             <div class="field">
-              <label for="password">Password</label>
+              <div class="field-label-row">
+                <label for="password">Password</label>
+                <a class="forgot-link" href="{base}/auth/reset-password">Forgot password?</a>
+              </div>
               <input
                 type="password"
                 id="password"
@@ -349,6 +384,26 @@
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--brand-charcoal);
+  }
+
+  .field-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .forgot-link {
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--brand-muted);
+    text-decoration: none;
+    transition: color 0.15s ease;
+  }
+
+  .forgot-link:hover {
+    color: var(--brand-charcoal);
+    text-decoration: underline;
   }
 
   .field input {

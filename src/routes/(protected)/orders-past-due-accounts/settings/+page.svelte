@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { base } from '$app/paths';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser, type AuthUser } from '$lib/auth';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
 	import ToastContainer from '$lib/components/ToastContainer.svelte';
 	import TemplateEditor from './TemplateEditor.svelte';
@@ -13,7 +13,7 @@
 		validateSettings
 	} from './emailSettings';
 
-	let user: import('firebase/auth').User | null = null;
+	let user: AuthUser | null = null;
 	let settings: EmailSettings = getDefaultSettings();
 	let loading = true;
 	let saving = false;

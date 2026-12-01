@@ -4,7 +4,7 @@
   import { schedulesStore } from '../stores';
   import { get } from 'svelte/store';
   import Modal from '$lib/components/Modal.svelte'; // Import modal component
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { userProfile } from '$lib/userProfile';
   import { 
     loadSTTEvents, 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { base } from '$app/paths';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { userProfile } from '$lib/userProfile';
   import {
     addWorkshopComment,

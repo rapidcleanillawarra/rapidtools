@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { base } from '$app/paths';
 	import { supabase } from '$lib/supabase';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser, type AuthUser } from '$lib/auth';
 	import { userProfile, type UserProfile } from '$lib/userProfile';
 	import {
 		columns,
@@ -84,7 +84,7 @@
 	let emailOrder: ProcessedOrder | null = null;
 
 	// User information
-	let user: import('firebase/auth').User | null = null;
+	let user: AuthUser | null = null;
 	let profile: UserProfile | null = null;
 
 	// Assignment and follow-up state

@@ -1,5 +1,5 @@
 import { writable, derived, get } from 'svelte/store';
-import { currentUser, isLoadingAuth } from '$lib/firebase';
+import { currentUser, isLoadingAuth } from '$lib/auth';
 import { userProfile, type UserProfile } from '$lib/userProfile';
 import {
 	type TaskItem,

@@ -3,11 +3,10 @@
   import { goto } from '$app/navigation';
   import { browser } from '$app/environment';
   import { base } from '$app/paths';
-  import { currentUser, isLoadingAuth, authError, logoutUser } from '$lib/firebase';
+  import { currentUser, isLoadingAuth, authError, logoutUser, type AuthUser } from '$lib/auth';
   import { userProfile, type UserProfile, fetchUserProfile, createUserProfile } from '$lib/userProfile';
-  import type { User } from 'firebase/auth';
 
-  let currentAuthUser: User | null = null;
+  let currentAuthUser: AuthUser | null = null;
   let currentIsLoadingAuth: boolean = true;
   let currentAuthError: Error | null | unknown = null;
   let currentProfile: UserProfile | null = null;
@@ -24,7 +23,7 @@
       goto(base + '/', { replaceState: true });
     }
     if (value) {
-      loadUserProfile(value.uid);
+      loadUserProfile(value.id, value.email);
     }
   });
 
@@ -47,11 +46,11 @@
     }
   });
 
-  async function loadUserProfile(uid: string) {
+  async function loadUserProfile(uid: string, email?: string | null) {
     isLoadingProfile = true;
     profileError = null;
     try {
-      await fetchUserProfile(uid);
+      await fetchUserProfile(uid, email);
     } catch (error) {
       console.error('Error loading profile:', error);
       profileError = 'Failed to load user profile';
@@ -122,7 +121,7 @@
       <p class="text-sm font-medium text-gray-400">Loading your profile...</p>
     </div>
   {:else if currentAuthUser}
-    {#if currentProfile}
+    {#if currentProfile && currentProfile.firstName}
       <!-- Welcome Hero -->
       <div class="mb-8 relative overflow-hidden rounded-2xl border border-[#262a30] bg-gradient-to-br from-[#16191d] via-[#141619] to-[#101214] p-6 sm:p-8 shadow-xl">
         <div class="absolute -right-10 -top-10 h-48 w-48 rounded-full bg-lime-500/10 blur-3xl pointer-events-none"></div>

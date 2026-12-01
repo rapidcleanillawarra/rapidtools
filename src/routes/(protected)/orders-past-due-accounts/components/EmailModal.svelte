@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser, type AuthUser } from '$lib/auth';
 	import { supabase } from '$lib/supabase';
 	import type { ProcessedOrder } from '../pastDueAccounts';
 	import {
@@ -31,7 +31,7 @@
 	let attachments: File[] = [];
 	let fileInput: HTMLInputElement;
 	let emailSettings: EmailSettings | null = null;
-	let user: import('firebase/auth').User | null = null;
+	let user: AuthUser | null = null;
 
 	// Subscribe to current user
 	currentUser.subscribe((value) => {

@@ -12,7 +12,7 @@
     type TechJobsSummaryRow
   } from '$lib/services/workshop';
   import { toastError, toastSuccess } from '$lib/utils/toast';
-  import { currentUser } from '$lib/firebase';
+  import { currentUser } from '$lib/auth';
   import { userProfile } from '$lib/userProfile';
   import ToastContainer from '$lib/components/ToastContainer.svelte';
   import AssignTechModal from '../workshop-board/components/AssignTechModal.svelte';

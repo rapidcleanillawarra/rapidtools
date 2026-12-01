@@ -21,7 +21,7 @@
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { validateWorkshopForm } from '$lib/utils/validation';
 	import { page } from '$app/stores';
-	import { currentUser } from '$lib/firebase';
+	import { currentUser } from '$lib/auth';
 	import { userProfile, fetchUserProfile } from '$lib/userProfile';
 	import { get, writable } from 'svelte/store';
 	import { toastError, toastSuccess, toastInfo } from '$lib/utils/toast';

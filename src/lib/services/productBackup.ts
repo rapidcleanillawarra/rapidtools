@@ -1,7 +1,7 @@
 // Product backup service for storing product history before changes
 import { supabase } from '$lib/supabase';
 import { get } from 'svelte/store';
-import { currentUser } from '$lib/firebase';
+import { currentUser } from '$lib/auth';
 import { userProfile, fetchUserProfile } from '$lib/userProfile';
 import type { ProductInfo } from '../../routes/(protected)/product-information-update/types';
 

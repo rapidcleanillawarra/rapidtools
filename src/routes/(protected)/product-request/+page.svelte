@@ -2,11 +2,11 @@
   import { onDestroy, onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import Select from 'svelte-select';
-  import { db } from '$lib/firebase';
-  import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-  import { currentUser } from '$lib/auth';
+  import { supabase } from '$lib/supabase';
+  import { currentUser, type AuthUser } from '$lib/auth';
   import { userProfile, type UserProfile } from '$lib/userProfile';
   import {
+    deleteProductRequestImages,
     revokeProductImagePreviews,
     uploadProductRequestImages,
     type ProductImageDraft,
@@ -58,7 +58,7 @@
   const STORAGE_TIMESTAMP_KEY = 'product_request_timestamp';
 
   // State for user
-  let user: any;
+  let user: AuthUser | null = null;
   let profile: UserProfile | null = null;
   
   // Subscribe to user changes
@@ -479,27 +479,29 @@ For any questions or concerns, please contact the system administrator.`;
           throw new Error(`The following SKUs already exist: ${duplicateSkus}`);
         }
 
-        console.log('=== Starting Firebase Submission ===');
-        const preparedRows: (ProductRow & { uploadedImages: ProductRequestImage[] })[] = [];
-        for (const row of rows) {
-          const filesToUpload = (row.images ?? [])
-            .map((image) => image.file)
-            .filter((file): file is File => Boolean(file));
-          let uploadedImages: ProductRequestImage[] = [];
-          if (filesToUpload.length > 0) {
-            console.log('Uploading images for SKU:', row.sku, filesToUpload.length);
-            const result = await uploadProductRequestImages(row.sku, filesToUpload);
-            if (result.error) {
-              throw new Error(`Failed to upload images for ${row.sku}: ${result.error}`);
+        console.log('=== Starting Supabase Submission ===');
+        const preparedRows: (ProductRow & { requestId: string; uploadedImages: ProductRequestImage[] })[] = [];
+        try {
+          for (const row of rows) {
+            const requestId = crypto.randomUUID();
+            const filesToUpload = (row.images ?? [])
+              .map((image) => image.file)
+              .filter((file): file is File => Boolean(file));
+            let uploadedImages: ProductRequestImage[] = [];
+            if (filesToUpload.length > 0) {
+              console.log('Uploading images for SKU:', row.sku, filesToUpload.length);
+              const result = await uploadProductRequestImages(row.sku, filesToUpload, { requestId });
+              if (result.error) {
+                throw new Error(`Failed to upload images for ${row.sku}: ${result.error}`);
+              }
+              uploadedImages = result.images;
             }
-            uploadedImages = result.images;
+            preparedRows.push({ ...row, requestId, uploadedImages });
           }
-          preparedRows.push({ ...row, uploadedImages });
-        }
 
-        // If all validation passes, save to Firestore
-        const savePromises = preparedRows.map((row) => {
-          const productData = {
+          // If all validation passes, save to Supabase
+          const productRows = preparedRows.map((row) => ({
+            id: row.requestId,
             sku: row.sku,
             product_name: row.productName,
             brand: row.brand?.label || '',
@@ -510,29 +512,31 @@ For any questions or concerns, please contact the system administrator.`;
             tax_included: row.taxIncluded,
             approved: row.approved ?? false,
             status: 'request',
-            date_created: serverTimestamp(),
-            requestor_uid: user?.uid || '',
+            requestor_uid: user?.id || null,
             requestor_email: user?.email || '',
-            requestor_firstName: profile?.firstName || '',
-            requestor_lastName: profile?.lastName || ''
-          };
-          
-          console.log('Preparing to save product data:', productData);
-          return addDoc(collection(db, 'product_requests'), productData)
-            .then(docRef => {
-              console.log('Successfully saved product with SKU:', productData.sku, 'Document ID:', docRef.id);
-              return docRef;
-            })
-            .catch(error => {
-              console.error('Error saving product with SKU:', productData.sku, 'Error:', error);
-              throw error;
-            });
-        });
+            requestor_first_name: profile?.firstName || '',
+            requestor_last_name: profile?.lastName || ''
+          }));
 
-        console.log('Waiting for all Firebase submissions to complete...');
-        const results = await Promise.all(savePromises);
-        console.log('All Firebase submissions completed successfully!');
-        console.log('Saved document references:', results.map(ref => ref.id));
+          console.log('Saving product requests to Supabase:', productRows.length);
+          const { data: insertedRows, error: insertError } = await supabase
+            .from('product_requests')
+            .insert(productRows)
+            .select('id, sku');
+
+          if (insertError) {
+            throw insertError;
+          }
+
+          console.log('All Supabase submissions completed successfully!');
+          console.log('Saved record IDs:', (insertedRows ?? []).map((r) => r.id));
+        } catch (submissionError) {
+          const uploadedToCleanup = preparedRows.flatMap((row) => row.uploadedImages);
+          if (uploadedToCleanup.length > 0) {
+            await deleteProductRequestImages(uploadedToCleanup);
+          }
+          throw submissionError;
+        }
 
         // Send email notification after successful submission
         await sendEmailNotification(preparedRows);

@@ -3,7 +3,8 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { fade } from 'svelte/transition';
 	import { db } from '$lib/firebase';
-	import { collection, query, where, getDocs, doc, updateDoc } from 'firebase/firestore';
+	import { collection, getDocs } from 'firebase/firestore';
+	import { supabase } from '$lib/supabase';
 	import { toastSuccess, toastError } from '$lib/utils/toast';
 	import type { ProductRequest, Brand, Supplier, Category, Markup } from '$lib/types';
 	import { userProfile, type UserProfile } from '$lib/userProfile';
@@ -705,20 +706,31 @@
 		}
 	}
 
-	// Load product requests from Firestore
+	// Load product requests from Supabase
 	async function loadProductRequests() {
 		try {
-			const q = query(collection(db, 'product_requests'), where('status', '==', 'request'));
+			const { data, error } = await supabase
+				.from('product_requests')
+				.select('*')
+				.eq('status', 'request')
+				.order('date_created', { ascending: false });
 
-			const querySnapshot = await getDocs(q);
-			productRequests = querySnapshot.docs.map((doc) => {
-				const data = doc.data();
-				return {
-					id: doc.id,
-					...data,
-					approved: data.approved ?? false
-				};
-			}) as ProductRequest[];
+			if (error) {
+				throw error;
+			}
+
+			productRequests = (data ?? []).map((row: Record<string, any>) => ({
+				...row,
+				purchase_price: Number(row.purchase_price ?? 0),
+				client_mup: row.client_mup != null ? Number(row.client_mup) : 0,
+				retail_mup: row.retail_mup != null ? Number(row.retail_mup) : 0,
+				client_price: row.client_price != null ? Number(row.client_price) : 0,
+				list_price: row.list_price != null ? Number(row.list_price) : undefined,
+				rrp: row.rrp != null ? Number(row.rrp) : undefined,
+				requestor_firstName: row.requestor_first_name ?? '',
+				requestor_lastName: row.requestor_last_name ?? '',
+				approved: row.approved ?? false
+			})) as ProductRequest[];
 
 			const imagesBySku = await loadProductRequestImagesBySku(productRequests.map((request) => request.sku));
 			productRequests = productRequests.map((request) => {
@@ -731,7 +743,7 @@
 			});
 
 			// Enhanced logging of fetched data
-			console.log('=== Fetched Product Requests from Firebase ===');
+			console.log('=== Fetched Product Requests from Supabase ===');
 			console.log('Total requests found:', productRequests.length);
 			productRequests.forEach((request, index) => {
 				console.log(`Request #${index + 1}:`, {
@@ -1086,7 +1098,7 @@
 							}
 						}
 
-						console.log('Would save to Firebase for request ID:', request.id, {
+						console.log('Updating Supabase for request ID:', request.id, {
 							status: 'product_created',
 							product_creation_date: new Date().toISOString(),
 							category: request.category,
@@ -1101,15 +1113,13 @@
 							product_already_existed: isExistingProduct
 						});
 
-						// Enable Firestore update
-						const docRef = doc(db, 'product_requests', request.id);
-						const updateData: any = {
+						const updateData: Record<string, unknown> = {
 							status: 'product_created',
 							product_creation_date: new Date().toISOString(),
-							category: request.category,
-							client_mup: request.client_mup,
-							retail_mup: request.retail_mup,
-							client_price: request.client_price,
+							category: request.category ?? null,
+							client_mup: request.client_mup ?? null,
+							retail_mup: request.retail_mup ?? null,
+							client_price: request.client_price ?? null,
 							tax_included: request.tax_included || false,
 							approved: Boolean(request.approved),
 							approved_by: profile ? `${profile.firstName} ${profile.lastName}` : 'Unknown User',
@@ -1128,7 +1138,14 @@
 							updateData.rrp = request.rrp;
 						}
 
-						await updateDoc(docRef, updateData);
+						const { error: updateError } = await supabase
+							.from('product_requests')
+							.update(updateData)
+							.eq('id', request.id);
+
+						if (updateError) {
+							throw updateError;
+						}
 
 						successfulSubmits.push(
 							isExistingProduct ? `${request.sku} (already existed)` : request.sku
@@ -1330,11 +1347,15 @@
 
 			for (const request of selectedRequests) {
 				try {
-					// Update status to "delete" in Firebase
-					const docRef = doc(db, 'product_requests', request.id);
-					await updateDoc(docRef, {
-						status: 'delete'
-					});
+					// Update status to "delete" in Supabase
+					const { error: deleteError } = await supabase
+						.from('product_requests')
+						.update({ status: 'delete' })
+						.eq('id', request.id);
+
+					if (deleteError) {
+						throw deleteError;
+					}
 
 					// Remove from local list
 					productRequests = productRequests.filter((req) => req.id !== request.id);

@@ -78,7 +78,13 @@ function initSupabaseAuth(): Promise<void> {
 			}
 
 			if (session) {
-				const { data: userData, error: userError } = await supabase.auth.getUser();
+				currentSession.set(session);
+				currentUser.set(toAuthUser(session.user));
+
+				// Pass the access token explicitly so GoTrueClient skips acquiring the Navigator lock during HTTP validation.
+				const { data: userData, error: userError } = await supabase.auth.getUser(
+					session.access_token
+				);
 				if (userError) {
 					const status = (userError as { status?: number }).status;
 					// Clear locally if the session was revoked or user no longer exists.
@@ -89,13 +95,12 @@ function initSupabaseAuth(): Promise<void> {
 						return;
 					}
 					console.warn('Supabase getUser check warning:', userError);
-					currentSession.set(session);
-					currentUser.set(toAuthUser(session.user));
 					return;
 				}
 
-				currentSession.set(session);
-				currentUser.set(toAuthUser(userData.user ?? session.user));
+				if (userData.user) {
+					currentUser.set(toAuthUser(userData.user));
+				}
 			} else {
 				currentSession.set(null);
 				currentUser.set(null);

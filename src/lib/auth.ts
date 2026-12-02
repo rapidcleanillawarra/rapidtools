@@ -219,3 +219,62 @@ export async function exchangeAuthCode(code: string): Promise<Session | null> {
 	currentUser.set(toAuthUser(data.user));
 	return data.session;
 }
+
+export interface SetUserPasswordResult {
+	ok: boolean;
+	created: boolean;
+	authUserId: string;
+	email: string;
+}
+
+/**
+ * Sets a user's password directly (or creates & confirms their Supabase Auth login
+ * if they only exist in `public.users`) via the `admin-set-user-password` Edge Function.
+ */
+export async function setUserPasswordAdmin(params: {
+	authUserId?: string | null;
+	email?: string;
+	password: string;
+}): Promise<SetUserPasswordResult> {
+	const { data, error } = await supabase.functions.invoke('admin-set-user-password', {
+		body: {
+			authUserId: params.authUserId ?? null,
+			email: params.email?.trim() || undefined,
+			password: params.password
+		}
+	});
+
+	if (error) {
+		let errorMessage = error.message || 'Failed to set user password.';
+		let errorCode: string | undefined;
+
+		const context = (error as { context?: Response }).context;
+		if (context && typeof context.json === 'function') {
+			try {
+				const parsed = (await context.json()) as { error?: string; code?: string };
+				if (parsed?.error) {
+					errorMessage = parsed.error;
+				}
+				if (parsed?.code) {
+					errorCode = parsed.code;
+				}
+			} catch {
+				// Ignore JSON parse failure and fall back to invoke error message
+			}
+		}
+
+		const enrichedError = new Error(errorMessage) as Error & { code?: string };
+		if (errorCode) {
+			enrichedError.code = errorCode;
+		}
+		console.error('Supabase setUserPasswordAdmin error:', enrichedError);
+		throw enrichedError;
+	}
+
+	const result = data as SetUserPasswordResult | null;
+	if (!result?.ok) {
+		throw new Error('Unexpected response while setting user password.');
+	}
+
+	return result;
+}

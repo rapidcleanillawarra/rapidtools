@@ -2,7 +2,13 @@
   import { onMount, onDestroy } from 'svelte';
   import { fade } from 'svelte/transition';
   import { base } from '$app/paths';
-  import { currentUser, sendPasswordReset, updateUserPassword, type AuthUser } from '$lib/auth';
+  import {
+    currentUser,
+    sendPasswordReset,
+    updateUserPassword,
+    setUserPasswordAdmin,
+    type AuthUser
+  } from '$lib/auth';
   import { fetchAllUserProfiles, type UserProfile } from '$lib/userProfile';
   import { toastSuccess, toastError, toastInfo } from '$lib/utils/toast';
 
@@ -26,12 +32,28 @@
   let loadUsersError: string | null = null;
   let userSearchQuery = '';
   let sendingResetUids: Set<string> = new Set();
-  let resetTimestamps: Record<string, string> = {}; // email -> formatted time
+  let resetTimestamps: Record<string, string> = {}; // lowercase email/uid -> formatted time
+  let passwordSetTimestamps: Record<string, string> = {}; // lowercase email/uid -> formatted time
 
-  // Tab 2: Custom Email Form
+  // Tab 1: Set User Password Modal
+  let setPasswordTarget: UserProfile | null = null;
+  let modalNewPassword = '';
+  let modalConfirmPassword = '';
+  let showModalNewPassword = false;
+  let showModalConfirmPassword = false;
+  let isSettingModalPassword = false;
+
+  // Tab 2: Custom Email Form (Reset Link or Direct Password Set)
+  type EmailMode = 'reset' | 'set';
+  let emailMode: EmailMode = 'reset';
   let customEmail = '';
   let isSendingCustomReset = false;
-  let customResetHistory: { email: string; timestamp: string }[] = [];
+  let customNewPassword = '';
+  let customConfirmPassword = '';
+  let showCustomNewPassword = false;
+  let showCustomConfirmPassword = false;
+  let isSettingCustomPassword = false;
+  let customResetHistory: { email: string; timestamp: string; action: 'reset' | 'set' }[] = [];
 
   // Tab 3: Change Current User's Password
   let newPassword = '';
@@ -53,7 +75,7 @@
       teamUsers = await fetchAllUserProfiles();
     } catch (err: unknown) {
       console.error('Failed to load user profiles:', err);
-      loadUsersError = 'Could not load team accounts from Supabase. You can still send reset emails directly using the "Send by Email" tab.';
+      loadUsersError = 'Could not load team accounts from Supabase. You can still manage passwords directly using the "By Email" tab.';
     } finally {
       isLoadingUsers = false;
     }
@@ -72,6 +94,85 @@
     return now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
+  function getStatusKey(email?: string | null, uid?: string | null): string {
+    return email?.trim().toLowerCase() || uid || '';
+  }
+
+  function generateStrongPassword(length = 12): string {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const symbols = '!@#$%&*?';
+    const all = upper + lower + digits + symbols;
+
+    const randomValues = new Uint32Array(length);
+    crypto.getRandomValues(randomValues);
+
+    const chars = [
+      upper[randomValues[0] % upper.length],
+      lower[randomValues[1] % lower.length],
+      digits[randomValues[2] % digits.length],
+      symbols[randomValues[3] % symbols.length]
+    ];
+
+    for (let i = 4; i < length; i++) {
+      chars.push(all[randomValues[i] % all.length]);
+    }
+
+    const shuffleValues = new Uint32Array(chars.length);
+    crypto.getRandomValues(shuffleValues);
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = shuffleValues[i] % (i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    return chars.join('');
+  }
+
+  function addSessionHistory(email: string, timestamp: string, action: 'reset' | 'set') {
+    customResetHistory = [
+      { email, timestamp, action },
+      ...customResetHistory.filter((h) => !(h.email.toLowerCase() === email.toLowerCase() && h.action === action))
+    ];
+  }
+
+  function openSetPasswordModal(targetUser: UserProfile) {
+    setPasswordTarget = targetUser;
+    modalNewPassword = '';
+    modalConfirmPassword = '';
+    showModalNewPassword = false;
+    showModalConfirmPassword = false;
+  }
+
+  function closeSetPasswordModal() {
+    if (isSettingModalPassword) return;
+    setPasswordTarget = null;
+    modalNewPassword = '';
+    modalConfirmPassword = '';
+    showModalNewPassword = false;
+    showModalConfirmPassword = false;
+  }
+
+  function handleModalKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && setPasswordTarget && !isSettingModalPassword) {
+      closeSetPasswordModal();
+    }
+  }
+
+  function handleGenerateModalPassword() {
+    const generated = generateStrongPassword();
+    modalNewPassword = generated;
+    modalConfirmPassword = generated;
+    showModalNewPassword = true;
+  }
+
+  function handleGenerateCustomPassword() {
+    const generated = generateStrongPassword();
+    customNewPassword = generated;
+    customConfirmPassword = generated;
+    showCustomNewPassword = true;
+  }
+
   // Send password reset for team user
   async function handleSendTeamUserReset(targetUser: UserProfile) {
     if (!targetUser.email) {
@@ -80,17 +181,17 @@
     }
 
     const email = targetUser.email.trim();
+    const statusKey = getStatusKey(email, targetUser.uid);
     sendingResetUids.add(targetUser.uid);
     sendingResetUids = new Set(sendingResetUids);
 
     try {
       await sendPasswordReset(email);
       const timeStr = formatCurrentTime();
-      resetTimestamps[email] = timeStr;
+      resetTimestamps[statusKey] = timeStr;
       resetTimestamps = { ...resetTimestamps };
 
-      // Add to session history
-      customResetHistory = [{ email, timestamp: timeStr }, ...customResetHistory.filter(h => h.email !== email)];
+      addSessionHistory(email, timeStr, 'reset');
 
       toastSuccess(`Password reset email dispatched to ${email}`, 'Reset Link Sent');
     } catch (err: unknown) {
@@ -103,6 +204,66 @@
     }
   }
 
+  // Direct password set for team user via modal
+  async function handleConfirmSetTeamPassword() {
+    if (!setPasswordTarget) return;
+
+    if (!setPasswordTarget.authUserId && !setPasswordTarget.email) {
+      toastError('This user does not have an email address or Supabase Auth ID.');
+      return;
+    }
+
+    if (!modalNewPassword || modalNewPassword.length < 6) {
+      toastError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    if (modalNewPassword !== modalConfirmPassword) {
+      toastError('Passwords do not match.');
+      return;
+    }
+
+    const target = setPasswordTarget;
+    isSettingModalPassword = true;
+
+    try {
+      const result = await setUserPasswordAdmin({
+        authUserId: target.authUserId ?? null,
+        email: target.email,
+        password: modalNewPassword
+      });
+
+      const resolvedEmail = (result.email || target.email || target.uid).trim();
+      const statusKey = getStatusKey(resolvedEmail, target.uid);
+      const timeStr = formatCurrentTime();
+      passwordSetTimestamps[statusKey] = timeStr;
+      passwordSetTimestamps = { ...passwordSetTimestamps };
+
+      addSessionHistory(resolvedEmail, timeStr, 'set');
+
+      if (result.created) {
+        toastSuccess(
+          `Auth account created & password set for ${resolvedEmail}`,
+          'Account Ready'
+        );
+      } else {
+        toastSuccess(`Password set for ${resolvedEmail}`, 'Password Updated');
+      }
+
+      isSettingModalPassword = false;
+      closeSetPasswordModal();
+
+      if (result.created) {
+        await loadTeamUsers();
+      }
+    } catch (err: unknown) {
+      console.error('Error setting user password:', err);
+      toastError(mapAuthError(err), 'Failed to Set Password');
+    } finally {
+      isSettingModalPassword = false;
+    }
+  }
+
   // Send custom email reset
   async function handleSendCustomReset() {
     if (!customEmail.trim()) {
@@ -111,15 +272,16 @@
     }
 
     const email = customEmail.trim();
+    const statusKey = getStatusKey(email);
     isSendingCustomReset = true;
 
     try {
       await sendPasswordReset(email);
       const timeStr = formatCurrentTime();
-      resetTimestamps[email] = timeStr;
+      resetTimestamps[statusKey] = timeStr;
       resetTimestamps = { ...resetTimestamps };
 
-      customResetHistory = [{ email, timestamp: timeStr }, ...customResetHistory.filter(h => h.email !== email)];
+      addSessionHistory(email, timeStr, 'reset');
 
       toastSuccess(`Password reset email dispatched to ${email}`, 'Reset Link Sent');
       customEmail = '';
@@ -129,6 +291,63 @@
       toastError(msg, 'Failed to Send Reset');
     } finally {
       isSendingCustomReset = false;
+    }
+  }
+
+  // Direct password set by email
+  async function handleSetCustomPassword() {
+    if (!customEmail.trim()) {
+      toastError('Please enter an email address.');
+      return;
+    }
+
+    if (!customNewPassword || customNewPassword.length < 6) {
+      toastError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    if (customNewPassword !== customConfirmPassword) {
+      toastError('Passwords do not match.');
+      return;
+    }
+
+    const email = customEmail.trim();
+    isSettingCustomPassword = true;
+
+    try {
+      const result = await setUserPasswordAdmin({
+        email,
+        password: customNewPassword
+      });
+
+      const resolvedEmail = (result.email || email).trim();
+      const statusKey = getStatusKey(resolvedEmail);
+      const timeStr = formatCurrentTime();
+      passwordSetTimestamps[statusKey] = timeStr;
+      passwordSetTimestamps = { ...passwordSetTimestamps };
+
+      addSessionHistory(resolvedEmail, timeStr, 'set');
+
+      if (result.created) {
+        toastSuccess(
+          `Auth account created & password set for ${resolvedEmail}`,
+          'Account Ready'
+        );
+        await loadTeamUsers();
+      } else {
+        toastSuccess(`Password set for ${resolvedEmail}`, 'Password Updated');
+      }
+
+      customEmail = '';
+      customNewPassword = '';
+      customConfirmPassword = '';
+      showCustomNewPassword = false;
+      showCustomConfirmPassword = false;
+    } catch (err: unknown) {
+      console.error('Error setting custom user password:', err);
+      toastError(mapAuthError(err), 'Failed to Set Password');
+    } finally {
+      isSettingCustomPassword = false;
     }
   }
 
@@ -237,6 +456,8 @@
   <title>Reset Password Management | RapidTools</title>
 </svelte:head>
 
+<svelte:window on:keydown={handleModalKeydown} />
+
 <div class="min-h-[calc(100vh-4rem)] w-full p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
   <!-- Page Header -->
   <div class="mb-8">
@@ -258,7 +479,7 @@
           Password Reset Management
         </h1>
         <p class="mt-2 text-sm text-gray-400 max-w-3xl">
-          Manage account password resets for team members, dispatch official Supabase reset links to registered email addresses, or update your personal credentials.
+          Set passwords directly for team members, dispatch official Supabase reset links to registered email addresses, or update your personal credentials.
         </p>
       </div>
 
@@ -286,11 +507,10 @@
         </svg>
       </div>
       <div class="flex-1 space-y-1">
-        <h4 class="font-semibold text-white">How Supabase Account Password Resets Work</h4>
+        <h4 class="font-semibold text-white">How Supabase Password Management Works</h4>
         <p class="text-xs text-gray-400 leading-relaxed">
-          For security and privacy, Supabase Authentication does not permit administrators to arbitrarily overwrite or view passwords in plaintext from client applications.
-          Instead, Supabase generates a secure, one-time recovery link and dispatches it directly to the user's registered email address.
-          The user clicks the link to choose their new password and can immediately sign into RapidTools.
+          Passwords are stored securely hashed in Supabase Authentication and are never viewable in plaintext.
+          You can either <strong class="text-gray-200">Set Password</strong> directly (applied immediately via the Supabase Auth Admin Edge Function, including creating a confirmed Auth login for directory users who do not have one yet) or <strong class="text-gray-200">Send Reset Link</strong> so the user can choose their own password by email.
         </p>
       </div>
     </div>
@@ -323,7 +543,7 @@
         <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
         </svg>
-        Send by Email
+        By Email
       </button>
 
       <button
@@ -408,7 +628,7 @@
           </div>
           <h3 class="text-base font-bold text-gray-200">No accounts match your query</h3>
           <p class="mt-1 text-xs text-gray-400 max-w-sm">
-            Try adjusting your search query, or use the "Send by Email" tab to trigger a reset email to any address.
+            Try adjusting your search query, or use the "By Email" tab to set a password or trigger a reset email for any address.
           </p>
         </div>
       {:else}
@@ -421,13 +641,15 @@
                   <th scope="col" class="py-3.5 px-4 sm:px-6">Email Address</th>
                   <th scope="col" class="py-3.5 px-4 sm:px-6 hidden md:table-cell">User ID (UID)</th>
                   <th scope="col" class="py-3.5 px-4 sm:px-6">Status / Recent</th>
-                  <th scope="col" class="py-3.5 px-4 sm:px-6 text-right">Reset Action</th>
+                  <th scope="col" class="py-3.5 px-4 sm:px-6 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-[#1e2228]">
                 {#each filteredUsers as teamUser (teamUser.uid)}
                   {@const isSending = sendingResetUids.has(teamUser.uid)}
-                  {@const lastSent = teamUser.email ? resetTimestamps[teamUser.email] : null}
+                  {@const statusKey = getStatusKey(teamUser.email, teamUser.uid)}
+                  {@const lastPasswordSet = statusKey ? passwordSetTimestamps[statusKey] : null}
+                  {@const lastSent = statusKey ? resetTimestamps[statusKey] : null}
                   <tr class="transition-colors hover:bg-[#181b20]">
                     <!-- Name & Avatar -->
                     <td class="py-3 px-4 sm:px-6">
@@ -497,10 +719,20 @@
 
                     <!-- Status / Last Sent -->
                     <td class="py-3 px-4 sm:px-6">
-                      {#if lastSent}
+                      {#if lastPasswordSet}
+                        <span class="inline-flex items-center gap-1.5 rounded-full bg-lime-500/15 px-2.5 py-1 text-xs font-semibold text-lime-300 border border-lime-500/30">
+                          <span class="h-1.5 w-1.5 rounded-full bg-lime-400"></span>
+                          Password set at {lastPasswordSet}
+                        </span>
+                      {:else if lastSent}
                         <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-400 border border-emerald-500/20">
                           <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                           Sent at {lastSent}
+                        </span>
+                      {:else if !teamUser.authUserId}
+                        <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-300 border border-amber-500/25">
+                          <span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
+                          No Auth Login
                         </span>
                       {:else}
                         <span class="inline-flex items-center gap-1.5 rounded-full bg-gray-800 px-2.5 py-1 text-xs font-medium text-gray-400">
@@ -510,27 +742,42 @@
                       {/if}
                     </td>
 
-                    <!-- Action Button -->
+                    <!-- Action Buttons -->
                     <td class="py-3 px-4 sm:px-6 text-right">
-                      <button
-                        type="button"
-                        disabled={isSending || !teamUser.email}
-                        on:click={() => handleSendTeamUserReset(teamUser)}
-                        class="inline-flex items-center gap-1.5 rounded-lg border border-[#333842] bg-[#1a1d22] px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:border-lime-500/40 hover:bg-[#22262d] hover:text-lime-300 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
-                        title={teamUser.email ? `Send password reset email to ${teamUser.email}` : 'No email available'}
-                      >
-                        {#if isSending}
-                          <svg class="h-3.5 w-3.5 animate-spin text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                          </svg>
-                          <span>Sending...</span>
-                        {:else}
+                      <div class="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={!teamUser.authUserId && !teamUser.email}
+                          on:click={() => openSetPasswordModal(teamUser)}
+                          class="inline-flex items-center gap-1.5 rounded-lg border border-lime-500/30 bg-lime-500/10 px-3 py-1.5 text-xs font-semibold text-lime-300 transition hover:border-lime-400/60 hover:bg-lime-500/20 hover:text-lime-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+                          title={teamUser.authUserId ? `Set password directly for ${teamUser.email || teamUser.uid}` : teamUser.email ? `Create Supabase Auth login and set password for ${teamUser.email}` : 'No email or Auth ID available'}
+                        >
                           <svg class="h-3.5 w-3.5 text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
                           </svg>
-                          <span>Send Reset Link</span>
-                        {/if}
-                      </button>
+                          <span>Set Password</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isSending || !teamUser.email || !teamUser.authUserId}
+                          on:click={() => handleSendTeamUserReset(teamUser)}
+                          class="inline-flex items-center gap-1.5 rounded-lg border border-[#333842] bg-[#1a1d22] px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:border-lime-500/40 hover:bg-[#22262d] hover:text-lime-300 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+                          title={!teamUser.email ? 'No email available' : !teamUser.authUserId ? 'No Supabase Auth login yet — use Set Password to create one' : `Send password reset email to ${teamUser.email}`}
+                        >
+                          {#if isSending}
+                            <svg class="h-3.5 w-3.5 animate-spin text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
+                            <span>Sending...</span>
+                          {:else}
+                            <svg class="h-3.5 w-3.5 text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                            </svg>
+                            <span>Send Reset Link</span>
+                          {/if}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 {/each}
@@ -542,64 +789,242 @@
     </div>
   {/if}
 
-  <!-- TAB 2: SEND BY CUSTOM EMAIL -->
+  <!-- TAB 2: BY EMAIL (RESET LINK OR DIRECT PASSWORD SET) -->
   {#if activeTab === 'email'}
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6" transition:fade={{ duration: 150 }}>
       <!-- Form Box -->
       <div class="lg:col-span-2 rounded-2xl border border-[#262a30] bg-[#141619] p-6 sm:p-8 shadow-xl">
-        <h2 class="text-lg font-bold text-white mb-1 flex items-center gap-2">
-          <svg class="h-5 w-5 text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-          </svg>
-          Send Password Reset Email
-        </h2>
-        <p class="text-xs text-gray-400 mb-6">
-          Dispatch an official Supabase password reset link to any registered user email. This works for both team members in the directory and external accounts.
-        </p>
-
-        <form on:submit|preventDefault={handleSendCustomReset} class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
           <div>
-            <label for="customEmail" class="block text-xs font-semibold uppercase tracking-wider text-gray-300 mb-2">
-              Target Account Email Address
-            </label>
-            <div class="relative">
-              <input
-                id="customEmail"
-                type="email"
-                bind:value={customEmail}
-                placeholder="e.g. employee@rapidcleanillawarra.com.au"
-                required
-                class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-3 pl-11 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
-              />
-              <svg class="absolute left-3.5 top-3.5 h-4 w-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 12a4 4 0 10-8 0 4 4 0 008 0zm0 0v1.5a2.5 2.5 0 005 0V12a9 9 0 10-9 9m4.5-1.206a8.959 8.959 0 01-4.5 1.206" />
-              </svg>
-            </div>
+            <h2 class="text-lg font-bold text-white mb-1 flex items-center gap-2">
+              {#if emailMode === 'reset'}
+                <svg class="h-5 w-5 text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                </svg>
+                Send Password Reset Email
+              {:else}
+                <svg class="h-5 w-5 text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                </svg>
+                Set User Password Directly
+              {/if}
+            </h2>
+            <p class="text-xs text-gray-400">
+              {#if emailMode === 'reset'}
+                Dispatch an official Supabase password reset link to any registered user email.
+              {:else}
+                Immediately set or update the password for any registered Supabase user by email address.
+              {/if}
+            </p>
           </div>
 
-          <div class="pt-2 flex items-center justify-between">
-            <p class="text-[11px] text-gray-500">
-              The email will arrive from your Supabase project's configured sender.
-            </p>
+          <div class="inline-flex rounded-xl border border-[#262a30] bg-[#101214] p-1 self-start">
             <button
-              type="submit"
-              disabled={isSendingCustomReset || !customEmail.trim()}
-              class="inline-flex items-center gap-2 rounded-xl bg-lime-500 px-5 py-2.5 text-xs font-bold text-gray-950 transition hover:bg-lime-400 disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
+              type="button"
+              on:click={() => (emailMode = 'reset')}
+              class="rounded-lg px-3 py-1.5 text-xs font-semibold transition {emailMode === 'reset' ? 'bg-lime-500 text-gray-950 shadow-sm' : 'text-gray-400 hover:text-gray-200'}"
             >
-              {#if isSendingCustomReset}
-                <svg class="h-4 w-4 animate-spin text-gray-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-                <span>Dispatching...</span>
-              {:else}
-                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-                </svg>
-                <span>Send Password Reset Email</span>
-              {/if}
+              Send Reset Email
+            </button>
+            <button
+              type="button"
+              on:click={() => (emailMode = 'set')}
+              class="rounded-lg px-3 py-1.5 text-xs font-semibold transition {emailMode === 'set' ? 'bg-lime-500 text-gray-950 shadow-sm' : 'text-gray-400 hover:text-gray-200'}"
+            >
+              Set Password Directly
             </button>
           </div>
-        </form>
+        </div>
+
+        {#if emailMode === 'reset'}
+          <form on:submit|preventDefault={handleSendCustomReset} class="space-y-4">
+            <div>
+              <label for="customEmail" class="block text-xs font-semibold uppercase tracking-wider text-gray-300 mb-2">
+                Target Account Email Address
+              </label>
+              <div class="relative">
+                <input
+                  id="customEmail"
+                  type="email"
+                  bind:value={customEmail}
+                  placeholder="e.g. employee@rapidcleanillawarra.com.au"
+                  required
+                  class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-3 pl-11 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
+                />
+                <svg class="absolute left-3.5 top-3.5 h-4 w-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 12a4 4 0 10-8 0 4 4 0 008 0zm0 0v1.5a2.5 2.5 0 005 0V12a9 9 0 10-9 9m4.5-1.206a8.959 8.959 0 01-4.5 1.206" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p class="text-[11px] text-gray-500">
+                The email will arrive from your Supabase project's configured sender.
+              </p>
+              <button
+                type="submit"
+                disabled={isSendingCustomReset || !customEmail.trim()}
+                class="inline-flex items-center justify-center gap-2 rounded-xl bg-lime-500 px-5 py-2.5 text-xs font-bold text-gray-950 transition hover:bg-lime-400 disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
+              >
+                {#if isSendingCustomReset}
+                  <svg class="h-4 w-4 animate-spin text-gray-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span>Dispatching...</span>
+                {:else}
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                  </svg>
+                  <span>Send Password Reset Email</span>
+                {/if}
+              </button>
+            </div>
+          </form>
+        {:else}
+          <form on:submit|preventDefault={handleSetCustomPassword} class="space-y-4">
+            <div>
+              <label for="customSetEmail" class="block text-xs font-semibold uppercase tracking-wider text-gray-300 mb-2">
+                Target Account Email Address
+              </label>
+              <div class="relative">
+                <input
+                  id="customSetEmail"
+                  type="email"
+                  bind:value={customEmail}
+                  placeholder="e.g. employee@rapidcleanillawarra.com.au"
+                  required
+                  class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-3 pl-11 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
+                />
+                <svg class="absolute left-3.5 top-3.5 h-4 w-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 12a4 4 0 10-8 0 4 4 0 008 0zm0 0v1.5a2.5 2.5 0 005 0V12a9 9 0 10-9 9m4.5-1.206a8.959 8.959 0 01-4.5 1.206" />
+                </svg>
+              </div>
+            </div>
+
+            <!-- New Password -->
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label for="customNewPassword" class="block text-xs font-semibold uppercase tracking-wider text-gray-300">
+                  New Password
+                </label>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    on:click={handleGenerateCustomPassword}
+                    class="inline-flex items-center gap-1 rounded-md border border-[#333842] bg-[#1a1d22] px-2 py-0.5 text-[11px] font-semibold text-lime-300 hover:border-lime-500/40 hover:bg-[#22262d]"
+                  >
+                    Generate
+                  </button>
+                  {#if customNewPassword}
+                    <button
+                      type="button"
+                      on:click={() => copyToClipboard(customNewPassword, 'Password')}
+                      class="inline-flex items-center gap-1 rounded-md border border-[#333842] bg-[#1a1d22] px-2 py-0.5 text-[11px] font-semibold text-gray-300 hover:text-white"
+                    >
+                      Copy
+                    </button>
+                  {/if}
+                </div>
+              </div>
+              <div class="relative">
+                <input
+                  id="customNewPassword"
+                  type={showCustomNewPassword ? 'text' : 'password'}
+                  bind:value={customNewPassword}
+                  placeholder="Minimum 6 characters"
+                  required
+                  minlength="6"
+                  autocomplete="new-password"
+                  class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-2.5 pr-10 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
+                />
+                <button
+                  type="button"
+                  on:click={() => (showCustomNewPassword = !showCustomNewPassword)}
+                  class="absolute right-3 top-2.5 text-gray-400 hover:text-gray-200"
+                  aria-label={showCustomNewPassword ? 'Hide password' : 'Show password'}
+                >
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    {#if showCustomNewPassword}
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                    {:else}
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    {/if}
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Confirm Password -->
+            <div>
+              <label for="customConfirmPassword" class="block text-xs font-semibold uppercase tracking-wider text-gray-300 mb-1.5">
+                Confirm New Password
+              </label>
+              <div class="relative">
+                <input
+                  id="customConfirmPassword"
+                  type={showCustomConfirmPassword ? 'text' : 'password'}
+                  bind:value={customConfirmPassword}
+                  placeholder="Re-type new password"
+                  required
+                  minlength="6"
+                  autocomplete="new-password"
+                  class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-2.5 pr-10 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
+                />
+                <button
+                  type="button"
+                  on:click={() => (showCustomConfirmPassword = !showCustomConfirmPassword)}
+                  class="absolute right-3 top-2.5 text-gray-400 hover:text-gray-200"
+                  aria-label={showCustomConfirmPassword ? 'Hide password' : 'Show password'}
+                >
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    {#if showCustomConfirmPassword}
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                    {:else}
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    {/if}
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Requirements Indicator -->
+            <div class="rounded-xl border border-[#20242a] bg-[#101214] p-3 text-xs space-y-1.5">
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full {customNewPassword.length >= 6 ? 'bg-lime-400' : 'bg-gray-600'}"></span>
+                <span class="{customNewPassword.length >= 6 ? 'text-lime-300' : 'text-gray-400'}">At least 6 characters</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="h-2 w-2 rounded-full {customNewPassword && customNewPassword === customConfirmPassword ? 'bg-lime-400' : 'bg-gray-600'}"></span>
+                <span class="{customNewPassword && customNewPassword === customConfirmPassword ? 'text-lime-300' : 'text-gray-400'}">Passwords match</span>
+              </div>
+            </div>
+
+            <div class="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p class="text-[11px] text-gray-500">
+                Takes effect immediately in Supabase Authentication.
+              </p>
+              <button
+                type="submit"
+                disabled={isSettingCustomPassword || !customEmail.trim() || customNewPassword.length < 6 || customNewPassword !== customConfirmPassword}
+                class="inline-flex items-center justify-center gap-2 rounded-xl bg-lime-500 px-5 py-2.5 text-xs font-bold text-gray-950 transition hover:bg-lime-400 disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
+              >
+                {#if isSettingCustomPassword}
+                  <svg class="h-4 w-4 animate-spin text-gray-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span>Setting Password...</span>
+                {:else}
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                  </svg>
+                  <span>Set User Password</span>
+                {/if}
+              </button>
+            </div>
+          </form>
+        {/if}
       </div>
 
       <!-- History / Info Sidebar -->
@@ -609,19 +1034,24 @@
             <svg class="h-4 w-4 text-lime-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
-            Session Dispatch History
+            Session Activity History
           </h3>
 
           {#if customResetHistory.length === 0}
             <div class="rounded-xl border border-dashed border-[#262a30] p-6 text-center text-xs text-gray-500">
-              No reset emails dispatched in this session yet.
+              No password updates or reset emails in this session yet.
             </div>
           {:else}
             <div class="space-y-2 max-h-[300px] overflow-y-auto">
               {#each customResetHistory as item}
-                <div class="flex items-center justify-between rounded-lg border border-[#20242a] bg-[#101214] p-2.5 text-xs">
-                  <span class="font-mono text-gray-300 truncate max-w-[160px]">{item.email}</span>
-                  <span class="text-[10px] text-emerald-400 font-semibold">{item.timestamp}</span>
+                <div class="flex items-center justify-between gap-2 rounded-lg border border-[#20242a] bg-[#101214] p-2.5 text-xs">
+                  <div class="min-w-0">
+                    <p class="font-mono text-gray-300 truncate">{item.email}</p>
+                    <span class="inline-block mt-1 rounded px-1.5 py-0.5 text-[10px] font-semibold {item.action === 'set' ? 'bg-lime-500/15 text-lime-300 border border-lime-500/25' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'}">
+                      {item.action === 'set' ? 'Password Set' : 'Reset Link'}
+                    </span>
+                  </div>
+                  <span class="text-[10px] text-gray-400 font-semibold flex-shrink-0">{item.timestamp}</span>
                 </div>
               {/each}
             </div>
@@ -630,7 +1060,7 @@
 
         <div class="mt-6 border-t border-[#262a30] pt-4">
           <p class="text-[11px] text-gray-400 leading-normal">
-            <strong>Tip:</strong> If the user does not receive their email within 2-3 minutes, remind them to check their Spam/Junk folder or confirm the email address spelling.
+            <strong>Tip:</strong> Use <em>Set Password Directly</em> to assign a password immediately, or <em>Send Reset Email</em> so the user receives a one-time link in their inbox.
           </p>
         </div>
       </div>
@@ -773,6 +1203,202 @@
           {/if}
         </button>
       </form>
+    </div>
+  {/if}
+
+  <!-- SET USER PASSWORD MODAL -->
+  {#if setPasswordTarget}
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="set-password-modal-title"
+      transition:fade={{ duration: 150 }}
+    >
+      <button
+        type="button"
+        class="fixed inset-0 bg-black/75 backdrop-blur-sm cursor-default"
+        aria-label="Close set password modal"
+        on:click={closeSetPasswordModal}
+      ></button>
+
+      <div class="relative z-10 w-full max-w-md rounded-2xl border border-[#2a2f37] bg-[#141619] p-6 shadow-2xl">
+        <div class="flex items-start justify-between gap-4 mb-5">
+          <div class="flex items-center gap-3">
+            <div class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-lime-500/10 border border-lime-500/30 text-lime-400">
+              <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+              </svg>
+            </div>
+            <div>
+              <h2 id="set-password-modal-title" class="text-base font-bold text-white">
+                Set User Password
+              </h2>
+              <p class="text-xs text-gray-400">
+                Direct update via Supabase Authentication
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            on:click={closeSetPasswordModal}
+            disabled={isSettingModalPassword}
+            class="rounded-lg p-1.5 text-gray-400 hover:bg-[#1e2228] hover:text-white disabled:opacity-50"
+            aria-label="Close modal"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Target User Summary -->
+        <div class="mb-4 rounded-xl border border-[#20242a] bg-[#101214] p-3.5 text-xs space-y-1">
+          <p class="font-semibold text-white">
+            {[setPasswordTarget.firstName, setPasswordTarget.lastName].filter(Boolean).join(' ') || 'Unnamed Account'}
+          </p>
+          {#if setPasswordTarget.email}
+            <p class="font-mono text-gray-300">{setPasswordTarget.email}</p>
+          {/if}
+          <p class="font-mono text-[11px] text-gray-500 truncate">
+            UID: {setPasswordTarget.authUserId || setPasswordTarget.uid}
+          </p>
+        </div>
+
+        {#if !setPasswordTarget.authUserId}
+          <div class="mb-4 rounded-xl border border-amber-500/30 bg-amber-950/30 p-3 text-xs text-amber-200 leading-relaxed">
+            This team member does not have a Supabase Auth login yet. Setting a password will also create and confirm their Supabase Auth account so they can sign in immediately.
+          </div>
+        {/if}
+
+        <form on:submit|preventDefault={handleConfirmSetTeamPassword} class="space-y-4">
+          <!-- New Password -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="modalNewPassword" class="block text-xs font-semibold uppercase tracking-wider text-gray-300">
+                New Password
+              </label>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  on:click={handleGenerateModalPassword}
+                  class="inline-flex items-center gap-1 rounded-md border border-[#333842] bg-[#1a1d22] px-2 py-0.5 text-[11px] font-semibold text-lime-300 hover:border-lime-500/40 hover:bg-[#22262d]"
+                >
+                  Generate
+                </button>
+                {#if modalNewPassword}
+                  <button
+                    type="button"
+                    on:click={() => copyToClipboard(modalNewPassword, 'Password')}
+                    class="inline-flex items-center gap-1 rounded-md border border-[#333842] bg-[#1a1d22] px-2 py-0.5 text-[11px] font-semibold text-gray-300 hover:text-white"
+                  >
+                    Copy
+                  </button>
+                {/if}
+              </div>
+            </div>
+            <div class="relative">
+              <input
+                id="modalNewPassword"
+                type={showModalNewPassword ? 'text' : 'password'}
+                bind:value={modalNewPassword}
+                placeholder="Minimum 6 characters"
+                required
+                minlength="6"
+                autocomplete="new-password"
+                class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-2.5 pr-10 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
+              />
+              <button
+                type="button"
+                on:click={() => (showModalNewPassword = !showModalNewPassword)}
+                class="absolute right-3 top-2.5 text-gray-400 hover:text-gray-200"
+                aria-label={showModalNewPassword ? 'Hide password' : 'Show password'}
+              >
+                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  {#if showModalNewPassword}
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                  {:else}
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  {/if}
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Confirm Password -->
+          <div>
+            <label for="modalConfirmPassword" class="block text-xs font-semibold uppercase tracking-wider text-gray-300 mb-1.5">
+              Confirm New Password
+            </label>
+            <div class="relative">
+              <input
+                id="modalConfirmPassword"
+                type={showModalConfirmPassword ? 'text' : 'password'}
+                bind:value={modalConfirmPassword}
+                placeholder="Re-type new password"
+                required
+                minlength="6"
+                autocomplete="new-password"
+                class="w-full rounded-xl border border-[#262a30] bg-[#101214] px-4 py-2.5 pr-10 text-sm text-gray-100 placeholder-gray-500 focus:border-lime-500/50 focus:outline-none focus:ring-1 focus:ring-lime-500/50"
+              />
+              <button
+                type="button"
+                on:click={() => (showModalConfirmPassword = !showModalConfirmPassword)}
+                class="absolute right-3 top-2.5 text-gray-400 hover:text-gray-200"
+                aria-label={showModalConfirmPassword ? 'Hide password' : 'Show password'}
+              >
+                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  {#if showModalConfirmPassword}
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+                  {:else}
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  {/if}
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Requirements Indicator -->
+          <div class="rounded-xl border border-[#20242a] bg-[#101214] p-3 text-xs space-y-1.5">
+            <div class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full {modalNewPassword.length >= 6 ? 'bg-lime-400' : 'bg-gray-600'}"></span>
+              <span class="{modalNewPassword.length >= 6 ? 'text-lime-300' : 'text-gray-400'}">At least 6 characters</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full {modalNewPassword && modalNewPassword === modalConfirmPassword ? 'bg-lime-400' : 'bg-gray-600'}"></span>
+              <span class="{modalNewPassword && modalNewPassword === modalConfirmPassword ? 'text-lime-300' : 'text-gray-400'}">Passwords match</span>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              on:click={closeSetPasswordModal}
+              disabled={isSettingModalPassword}
+              class="rounded-xl border border-[#333842] bg-[#1a1d22] px-4 py-2.5 text-xs font-semibold text-gray-300 transition hover:bg-[#22262d] hover:text-white disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSettingModalPassword || modalNewPassword.length < 6 || modalNewPassword !== modalConfirmPassword}
+              class="inline-flex items-center justify-center gap-2 rounded-xl bg-lime-500 px-5 py-2.5 text-xs font-bold text-gray-950 transition hover:bg-lime-400 disabled:opacity-50 disabled:cursor-not-allowed shadow-md"
+            >
+              {#if isSettingModalPassword}
+                <svg class="h-4 w-4 animate-spin text-gray-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                <span>Saving...</span>
+              {:else}
+                <span>{setPasswordTarget.authUserId ? 'Set Password' : 'Create Login & Set Password'}</span>
+              {/if}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   {/if}
 </div>

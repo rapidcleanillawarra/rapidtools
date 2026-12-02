@@ -6,6 +6,7 @@ import { get, writable, type Writable } from 'svelte/store';
 export interface UserProfile {
 	id?: string;
 	uid: string;
+	authUserId?: string | null;
 	firstName: string;
 	lastName: string;
 	email: string;
@@ -54,6 +55,7 @@ function mapRowToProfile(row: PublicUserRow): UserProfile {
 	return {
 		id: row.id,
 		uid: row.auth_user_id || row.id,
+		authUserId: row.auth_user_id ?? null,
 		firstName,
 		lastName,
 		email: row.email || '',

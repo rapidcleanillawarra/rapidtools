@@ -18,8 +18,9 @@ export interface SessionPayment {
 }
 
 export interface PaymentSession {
+	id?: string;
 	sessionId: string;
-	dateCreated: { toDate?: () => Date } | null | undefined;
+	dateCreated: string | Date | null | undefined;
 	userId: string;
 	userEmail: string;
 	performedBy: {

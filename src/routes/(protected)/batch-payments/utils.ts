@@ -40,5 +40,7 @@ export function computePaymentTotals(payments: BatchPayment[]) {
 export function formatSessionDate(
 	dateCreated: PaymentSession['dateCreated']
 ): string {
-	return dateCreated?.toDate ? dateCreated.toDate().toLocaleString() : 'N/A';
+	if (!dateCreated) return 'N/A';
+	const date = dateCreated instanceof Date ? dateCreated : new Date(dateCreated);
+	return Number.isNaN(date.getTime()) ? 'N/A' : date.toLocaleString();
 }

@@ -1,17 +1,40 @@
-import { db } from '$lib/firebase';
+import { supabase } from '$lib/supabase';
 import type { UserProfile } from '$lib/userProfile';
-import {
-	addDoc,
-	collection,
-	getDocs,
-	limit,
-	orderBy,
-	query,
-	serverTimestamp,
-	where
-} from 'firebase/firestore';
-import type { ApiPaymentResult, BatchPayment, PaymentSession, SessionRow } from './types';
+import type {
+	ApiPaymentResult,
+	BatchPayment,
+	PaymentSession,
+	SessionPayment,
+	SessionRow
+} from './types';
 import { getSessionTotalAmount, hasValidPayments } from './utils';
+
+interface PaymentSessionRow {
+	id: string;
+	session_id: string;
+	date_created: string;
+	user_id: string | null;
+	user_email: string;
+	performed_by_first_name: string;
+	performed_by_last_name: string;
+	payments: SessionPayment[] | null;
+	total_amount: number | string;
+}
+
+function mapRowToSession(row: PaymentSessionRow): PaymentSession {
+	return {
+		id: row.id,
+		sessionId: row.session_id,
+		dateCreated: row.date_created,
+		userId: row.user_id ?? '',
+		userEmail: row.user_email ?? '',
+		performedBy: {
+			firstName: row.performed_by_first_name ?? '',
+			lastName: row.performed_by_last_name ?? ''
+		},
+		payments: Array.isArray(row.payments) ? row.payments : []
+	};
+}
 
 const GENERAL_API_ENDPOINT =
 	'https://default61576f99244849ec8803974b47673f.57.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/ef89e5969a8f45778307f167f435253c/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=pPhk80gODQOi843ixLjZtPPWqTeXIbIt9ifWZP6CJfY';
@@ -27,17 +50,21 @@ export async function postToGeneralApi(payload: Record<string, unknown>) {
 }
 
 export async function fetchUserSessions(userId: string): Promise<SessionRow[]> {
-	const q = query(
-		collection(db, 'payment_sessions'),
-		where('userId', '==', userId),
-		orderBy('dateCreated', 'desc'),
-		limit(5)
-	);
+	const { data, error } = await supabase
+		.from('payment_sessions')
+		.select(
+			'id, session_id, date_created, user_id, user_email, performed_by_first_name, performed_by_last_name, payments, total_amount'
+		)
+		.eq('user_id', userId)
+		.order('date_created', { ascending: false })
+		.limit(5);
 
-	const querySnapshot = await getDocs(q);
+	if (error) {
+		throw error;
+	}
 
-	return querySnapshot.docs
-		.map((doc) => doc.data() as PaymentSession)
+	return ((data ?? []) as PaymentSessionRow[])
+		.map(mapRowToSession)
 		.filter(hasValidPayments)
 		.map((session) => ({
 			...session,
@@ -97,7 +124,7 @@ export async function savePaymentSession(
 	directDepositResult: ApiPaymentResult | null,
 	creditPayments: BatchPayment[],
 	directDepositPayments: BatchPayment[],
-	user: { uid: string; email: string | null },
+	user: { id?: string; uid?: string; email?: string | null },
 	profile: UserProfile
 ) {
 	const paymentRecords = [
@@ -117,26 +144,42 @@ export async function savePaymentSession(
 		throw new Error(`${invalidRecords.length} payment records are missing required fields`);
 	}
 
-	const sessionData = {
-		sessionId: `PS_${Date.now()}`,
-		dateCreated: serverTimestamp(),
-		userId: user.uid || '',
-		userEmail: user.email || '',
-		performedBy: {
-			firstName: profile.firstName || '',
-			lastName: profile.lastName || ''
-		},
-		payments: paymentRecords.map((record) => ({
-			orderId: record.orderId || '',
-			paymentId: record.paymentId || '',
-			paymentMode: record.paymentMode || '',
-			amount: record.amount || 0,
-			dateProcessed: record.dateProcessed || new Date().toISOString()
-		}))
-	};
+	const userId = user.id || user.uid || '';
+	if (!userId) {
+		throw new Error('Authenticated user ID is required to save payment session');
+	}
 
-	const docRef = await addDoc(collection(db, 'payment_sessions'), sessionData);
-	return docRef.id;
+	const sessionId = `PS_${Date.now()}`;
+	const serializedPayments = paymentRecords.map((record) => ({
+		orderId: record.orderId || '',
+		paymentId: record.paymentId || '',
+		paymentMode: record.paymentMode || '',
+		amount: record.amount || 0,
+		dateProcessed: record.dateProcessed || new Date().toISOString()
+	}));
+	const totalAmount = Number(
+		serializedPayments.reduce((sum, record) => sum + (record.amount || 0), 0).toFixed(2)
+	);
+
+	const { data, error } = await supabase
+		.from('payment_sessions')
+		.insert({
+			session_id: sessionId,
+			user_id: userId,
+			user_email: user.email || '',
+			performed_by_first_name: profile.firstName || '',
+			performed_by_last_name: profile.lastName || '',
+			payments: serializedPayments,
+			total_amount: totalAmount
+		})
+		.select('id, session_id')
+		.single();
+
+	if (error) {
+		throw new Error(`Failed to save payment session: ${error.message}`);
+	}
+
+	return data.session_id;
 }
 
 export async function submitCreditPayments(

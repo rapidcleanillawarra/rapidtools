@@ -61,7 +61,7 @@
 		if (!$currentUser) return;
 
 		try {
-			userSessions = await fetchUserSessions($currentUser.uid);
+			userSessions = await fetchUserSessions($currentUser.id);
 		} catch (error) {
 			console.error('Error fetching user payment sessions:', error);
 		}

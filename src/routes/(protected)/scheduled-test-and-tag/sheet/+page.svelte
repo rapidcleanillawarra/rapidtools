@@ -764,7 +764,9 @@
 										<span class="sheet-sidebar-inactive-name" title={row.machines || row.tag}>
 											{row.machines || row.tag || 'Unnamed'}
 										</span>
-										{#if row.active === false}
+										{#if row.equipmentDeleted}
+											<span class="sheet-sidebar-removed-badge">Removed</span>
+										{:else if row.active === false}
 											<span class="sheet-sidebar-inactive-badge">Inactive</span>
 										{/if}
 									</div>
@@ -970,6 +972,20 @@
 		color: #fbbf24;
 		background: rgba(120, 53, 15, 0.35);
 		border: 1px solid rgba(245, 158, 11, 0.3);
+		border-radius: 0.25rem;
+		padding: 0.0625rem 0.25rem;
+		line-height: 1.2;
+	}
+
+	.sheet-sidebar-removed-badge {
+		flex-shrink: 0;
+		font-size: 0.5625rem;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: #f87171;
+		background: rgba(239, 68, 68, 0.15);
+		border: 1px solid rgba(239, 68, 68, 0.3);
 		border-radius: 0.25rem;
 		padding: 0.0625rem 0.25rem;
 		line-height: 1.2;

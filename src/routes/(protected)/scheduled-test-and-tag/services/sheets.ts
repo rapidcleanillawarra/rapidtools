@@ -11,7 +11,7 @@ export type SheetLinePartInput = {
 };
 
 export type SheetLineInput = {
-	equipment_id: string;
+	equipment_id: string | null;
 	equipment_info: SheetEquipmentInfo;
 	result: string;
 	workshop_id: string;
@@ -190,8 +190,14 @@ export async function saveSheet(input: SaveSheetInput, existingSheetId?: string)
 			throw new Error(`Failed to save sheet rows: ${linesError.message}`);
 		}
 
-		const partRows = (insertedRows ?? []).flatMap((row) => {
-			const line = input.lines.find((entry) => entry.equipment_id === row.equipment_id);
+		const partRows = (insertedRows ?? []).flatMap((row, rowIndex) => {
+			const lineByIndex = input.lines[rowIndex];
+			const line =
+				lineByIndex && lineByIndex.equipment_id === row.equipment_id
+					? lineByIndex
+					: row.equipment_id
+						? input.lines.find((entry) => entry.equipment_id === row.equipment_id)
+						: lineByIndex;
 			if (!line) return [];
 
 			return line.parts

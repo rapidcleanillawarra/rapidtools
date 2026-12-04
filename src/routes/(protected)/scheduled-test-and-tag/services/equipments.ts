@@ -166,16 +166,6 @@ export async function upsertPlacement(
 export async function bulkDeleteEquipments(companyId: string, rciTags: string[]): Promise<void> {
 	if (rciTags.length === 0) return;
 
-	const { error: placementError } = await supabase
-		.from(PLACEMENTS_TABLE)
-		.delete()
-		.eq('company_id', companyId)
-		.in('rci_tag', rciTags);
-
-	if (placementError) {
-		throw new Error(`Failed to delete equipment placements: ${placementError.message}`);
-	}
-
 	const { error } = await supabase
 		.from(EQUIPMENTS_TABLE)
 		.delete()
@@ -184,6 +174,16 @@ export async function bulkDeleteEquipments(companyId: string, rciTags: string[])
 
 	if (error) {
 		throw new Error(`Failed to delete equipments: ${error.message}`);
+	}
+
+	const { error: placementError } = await supabase
+		.from(PLACEMENTS_TABLE)
+		.delete()
+		.eq('company_id', companyId)
+		.in('rci_tag', rciTags);
+
+	if (placementError) {
+		throw new Error(`Failed to delete equipment placements: ${placementError.message}`);
 	}
 }
 

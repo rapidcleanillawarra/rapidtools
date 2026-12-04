@@ -149,6 +149,7 @@ export type SheetRowPartRow = {
 };
 
 export type SheetEquipmentInfo = {
+	rciTag?: string;
 	tag: string;
 	machines: string;
 	typeOfMachine: string;
@@ -161,7 +162,7 @@ export type SheetEquipmentInfo = {
 export type SheetLineRow = {
 	id: string;
 	sheet_id: string;
-	equipment_id: string;
+	equipment_id: string | null;
 	equipment_info: SheetEquipmentInfo;
 	result: string;
 	workshop_id: string;

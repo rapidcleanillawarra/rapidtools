@@ -33,7 +33,11 @@
 <div class="equipment-info-card" class:equipment-info-card--inactive={isRegistryInactive}>
 	<div class="equipment-info-card-top">
 		<span class="equipment-info-card-rci" title="RCI Tag">{row.rciTag || '—'}</span>
-		{#if isRegistryInactive}
+		{#if row.equipmentDeleted}
+			<span class="equipment-info-card-removed-badge" title="Removed from equipment master list">
+				Removed
+			</span>
+		{:else if isRegistryInactive}
 			<span class="equipment-info-card-inactive-badge" title="Inactive in equipment registry">
 				Inactive
 			</span>
@@ -161,6 +165,20 @@
 		color: #f59e0b;
 		background: rgba(245, 158, 11, 0.15);
 		border: 1px solid rgba(245, 158, 11, 0.3);
+		border-radius: 0.25rem;
+		padding: 0.0625rem 0.375rem;
+		white-space: nowrap;
+	}
+
+	.equipment-info-card-removed-badge {
+		flex-shrink: 0;
+		font-size: 0.625rem;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: #f87171;
+		background: rgba(239, 68, 68, 0.15);
+		border: 1px solid rgba(239, 68, 68, 0.3);
 		border-radius: 0.25rem;
 		padding: 0.0625rem 0.375rem;
 		white-space: nowrap;

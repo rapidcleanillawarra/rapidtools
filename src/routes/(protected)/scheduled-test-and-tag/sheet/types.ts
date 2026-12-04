@@ -22,6 +22,8 @@ export type SheetRow = {
 	active: boolean;
 	/** Included on this sheet while equipment remains inactive in the registry. */
 	onSheet?: boolean;
+	/** Master equipment record was removed; preserved from sheet snapshot. */
+	equipmentDeleted?: boolean;
 	location: string;
 	results: string;
 	workshopId: string;

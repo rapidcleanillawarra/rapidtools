@@ -26,6 +26,7 @@ import {
 
 export function sheetRowToEquipmentInfo(row: SheetRow): SheetEquipmentInfo {
 	return {
+		rciTag: row.rciTag,
 		tag: row.tag,
 		machines: row.machines,
 		typeOfMachine: row.typeOfMachine,
@@ -89,6 +90,34 @@ export function equipmentToSheetRow(
 	};
 }
 
+export function deletedEquipmentLineToSheetRow(line: SheetLineRow): SheetRow {
+	const info = line.equipment_info;
+
+	return {
+		id: line.id,
+		rciTag: info?.rciTag ?? '',
+		tag: info?.tag ?? '',
+		machines: info?.machines ?? '',
+		typeOfMachine: info?.typeOfMachine ?? '',
+		serialNumber: info?.serialNumber ?? '',
+		sku: info?.sku ?? '',
+		size: info?.size ?? '',
+		active: false,
+		onSheet: true,
+		equipmentDeleted: true,
+		location: info?.location ?? '',
+		results: line.result ?? '',
+		workshopId: line.workshop_id ?? '',
+		service: normalizeServiceValue(line.service ?? ''),
+		parts: line.machine_inspection_sheet_row_parts?.length
+			? formatParts(
+					line.machine_inspection_sheet_row_parts.map(({ sku, name }) => ({ sku, name }))
+				)
+			: '',
+		notes: line.notes ?? ''
+	};
+}
+
 export async function loadSheetRowsForCompany(
 	company: Schedule,
 	sheetId?: string
@@ -99,6 +128,7 @@ export async function loadSheetRowsForCompany(
 		loadLocationNameMap(company.id)
 	]);
 
+	let savedLines: SheetLineRow[] = [];
 	let linesByEquipmentId = new Map<string, SheetLineRow>();
 	let sheetHeader: Partial<SheetHeader> = {
 		companyId: company.id,
@@ -115,8 +145,13 @@ export async function loadSheetRowsForCompany(
 				sheetName: sheetData.sheet.name || defaultSheetName(),
 				serviceDate: sheetData.sheet.service_date
 			};
+			savedLines = sheetData.lines;
 			linesByEquipmentId = new Map(
-				sheetData.lines.map((line) => [line.equipment_id, line])
+				sheetData.lines
+					.filter((line): line is SheetLineRow & { equipment_id: string } =>
+						Boolean(line.equipment_id)
+					)
+					.map((line) => [line.equipment_id, line])
 			);
 		}
 	}
@@ -145,20 +180,25 @@ export async function loadSheetRowsForCompany(
 		}
 	}
 
-	// Ensure every saved line is on the table even if the equipment record was missed above.
-	for (const [equipmentId, line] of linesByEquipmentId) {
-		if (rows.some((row) => row.id === equipmentId)) continue;
+	// Ensure every saved line is on the table, including lines whose equipment was deleted.
+	for (const line of savedLines) {
+		if (line.equipment_id) {
+			if (rows.some((row) => row.id === line.equipment_id)) continue;
 
-		const equipment = equipmentById.get(equipmentId);
-		if (!equipment) continue;
+			const equipment = equipmentById.get(line.equipment_id);
+			if (equipment) {
+				const placement = placementByRciTag.get(equipment.rci_tag);
+				const locationName = placement ? (locationNameMap.get(placement.location_id) ?? '') : '';
+				const row = equipmentToSheetRow(equipment, line, locationName);
 
-		const placement = placementByRciTag.get(equipment.rci_tag);
-		const locationName = placement ? (locationNameMap.get(placement.location_id) ?? '') : '';
-		const row = equipmentToSheetRow(equipment, line, locationName);
+				rows.push(
+					equipment.active === false ? { ...row, active: false, onSheet: true } : row
+				);
+				continue;
+			}
+		}
 
-		rows.push(
-			equipment.active === false ? { ...row, active: false, onSheet: true } : row
-		);
+		rows.push(deletedEquipmentLineToSheetRow(line));
 	}
 
 	const rowIds = new Set(rows.map((row) => row.id));
@@ -223,11 +263,16 @@ export async function persistSheet(context: SaveSheetContext): Promise<string> {
 
 	// Resolve each row to its equipment id. Unchanged rows already carry their
 	// equipment id as `row.id`, so only changed/new rows need to be upserted.
-	const equipmentIdByRowId = new Map<string, string>();
+	const equipmentIdByRowId = new Map<string, string | null>();
 	const equipmentsToUpsert: { row: SheetRow; input: EquipmentInput }[] = [];
 	const placementsToUpsert: SheetRow[] = [];
 
 	rows.forEach((row, index) => {
+		if (row.equipmentDeleted) {
+			equipmentIdByRowId.set(row.id, null);
+			return;
+		}
+
 		const input = buildEquipmentInput(row, index, frequency, startMonth);
 		const snapshot = originalById.get(row.id);
 
@@ -289,12 +334,12 @@ export async function persistSheet(context: SaveSheetContext): Promise<string> {
 			created_by_uid: userUid,
 			created_by_email: userEmail,
 			lines: rows.map((row) => {
-				const equipmentId = equipmentIdByRowId.get(row.id);
-				if (!equipmentId) {
+				const equipmentId = row.equipmentDeleted ? null : equipmentIdByRowId.get(row.id);
+				if (!row.equipmentDeleted && !equipmentId) {
 					throw new Error(`Failed to resolve equipment for row "${row.machines || row.id}".`);
 				}
 				return {
-					equipment_id: equipmentId,
+					equipment_id: equipmentId ?? null,
 					equipment_info: sheetRowToEquipmentInfo(row),
 					result: row.results,
 					workshop_id: row.workshopId,

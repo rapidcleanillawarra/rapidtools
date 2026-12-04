@@ -13,7 +13,7 @@ type RecordedOp = {
 type QueryResult = { data?: unknown; error: { message: string } | null };
 type MockHandler = (op: RecordedOp) => QueryResult;
 
-const { recordedOps, setHandler } = vi.hoisted(() => {
+const { recordedOps, setHandler, runHandler } = vi.hoisted(() => {
 	const ops: RecordedOp[] = [];
 	let currentHandler: MockHandler = () => ({ data: [], error: null });
 
@@ -65,29 +65,22 @@ vi.mock('$lib/supabase', () => {
 			lt: () => builder,
 			single: () => {
 				recordedOps.push(op);
-				return Promise.resolve(runMock(op));
+				return Promise.resolve(runHandler(op));
 			},
 			maybeSingle: () => {
 				recordedOps.push(op);
-				return Promise.resolve(runMock(op));
+				return Promise.resolve(runHandler(op));
 			},
 			then: (
 				onFulfilled?: (value: QueryResult) => unknown,
 				onRejected?: (reason: unknown) => unknown
 			) => {
 				recordedOps.push(op);
-				return Promise.resolve(runMock(op)).then(onFulfilled, onRejected);
+				return Promise.resolve(runHandler(op)).then(onFulfilled, onRejected);
 			}
 		};
 
 		return builder;
-	};
-
-	let runMock: MockHandler = () => ({ data: [], error: null });
-
-	// Re-export setter hook through vi.mock factory closure isn't needed; wire via globalThis
-	(globalThis as Record<string, unknown>).__setSupabaseMockHandler = (fn: MockHandler) => {
-		runMock = fn;
 	};
 
 	return {
@@ -104,11 +97,6 @@ import {
 	loadSheetRowsForCompany,
 	persistSheet
 } from './persistence';
-
-function installMock(handler: MockHandler) {
-	(globalThis as Record<string, (fn: MockHandler) => void>).__setSupabaseMockHandler(handler);
-	void setHandler;
-}
 
 const SAMPLE_COMPANY: Schedule = {
 	id: 'comp-1',
@@ -258,7 +246,7 @@ describe('deleted equipment sheet persistence', () => {
 			machine_inspection_sheet_row_parts: []
 		};
 
-		installMock((op) => {
+		setHandler((op) => {
 			if (op.table === 'machine_inspection_equipments') {
 				return { data: [activeEquipment], error: null };
 			}
@@ -296,7 +284,7 @@ describe('deleted equipment sheet persistence', () => {
 	});
 
 	it('skips equipment/placement upserts for equipmentDeleted rows and saves them with equipment_id = null', async () => {
-		installMock((op) => {
+		setHandler((op) => {
 			if (op.table === 'machine_inspection_sheets' && op.action === 'update') {
 				return { data: null, error: null };
 			}
@@ -433,7 +421,7 @@ describe('deleted equipment sheet persistence', () => {
 	});
 
 	it('matches parts correctly in saveSheet when multiple lines have equipment_id = null', async () => {
-		installMock((op) => {
+		setHandler((op) => {
 			if (op.table === 'machine_inspection_sheets' && op.action === 'insert') {
 				return { data: { id: 'sheet-new' }, error: null };
 			}
@@ -509,7 +497,7 @@ describe('bulkDeleteEquipments', () => {
 	});
 
 	it('deletes from machine_inspection_equipments before machine_inspection_equipment_placements', async () => {
-		installMock(() => ({ data: null, error: null }));
+		setHandler(() => ({ data: null, error: null }));
 
 		await bulkDeleteEquipments('comp-1', ['26-0001', '26-0002']);
 
@@ -520,7 +508,7 @@ describe('bulkDeleteEquipments', () => {
 	});
 
 	it('aborts without deleting placements if equipment deletion fails', async () => {
-		installMock((op) => {
+		setHandler((op) => {
 			if (op.table === 'machine_inspection_equipments') {
 				return { data: null, error: { message: 'FK violation' } };
 			}

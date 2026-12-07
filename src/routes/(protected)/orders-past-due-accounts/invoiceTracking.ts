@@ -203,3 +203,62 @@ export async function processInvoiceTracking(
         // Don't throw - we want the main data flow to continue even if tracking fails
     }
 }
+
+/**
+ * Marks an invoice as email-initialized in `orders_past_due_accounts_invoice_tracking`.
+ * Uses `.limit(1).maybeSingle()` to avoid 406/PGRST116 errors when zero or duplicate rows exist.
+ */
+export async function markInvoiceEmailInitialized(
+    orderId: string
+): Promise<{ success: boolean; error?: string }> {
+    try {
+        const { data: existingRecord, error: fetchError } = await supabase
+            .from('orders_past_due_accounts_invoice_tracking')
+            .select('id, email_initialized')
+            .eq('order_id', orderId)
+            .limit(1)
+            .maybeSingle();
+
+        if (fetchError) {
+            console.error('Error checking existing record:', fetchError);
+            return { success: false, error: fetchError.message };
+        }
+
+        if (existingRecord) {
+            const { error } = await supabase
+                .from('orders_past_due_accounts_invoice_tracking')
+                .update({
+                    email_initialized: true,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('order_id', orderId);
+
+            if (error) {
+                console.error('Failed to log email initialization:', error);
+                return { success: false, error: error.message };
+            }
+        } else {
+            const { error } = await supabase
+                .from('orders_past_due_accounts_invoice_tracking')
+                .insert({
+                    order_id: orderId,
+                    email_initialized: true,
+                    does_exists: true,
+                    completed: false
+                });
+
+            if (error) {
+                console.error('Failed to log email initialization:', error);
+                return { success: false, error: error.message };
+            }
+        }
+
+        return { success: true };
+    } catch (err) {
+        console.error('Error logging email initialization:', err);
+        return {
+            success: false,
+            error: err instanceof Error ? err.message : String(err)
+        };
+    }
+}

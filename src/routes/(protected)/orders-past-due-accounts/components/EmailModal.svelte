@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
 	import { currentUser, type AuthUser } from '$lib/auth';
-	import { supabase } from '$lib/supabase';
+	import { markInvoiceEmailInitialized } from '../invoiceTracking';
 	import type { ProcessedOrder } from '../pastDueAccounts';
 	import {
 		type EmailSettings,
@@ -300,53 +300,11 @@
 			// IMPORTANT: Set email_initialized = true immediately after successful email send
 			// This tracks that an email has been sent for this invoice
 			if (order?.invoice) {
-				try {
-
-					// First check if record exists
-					const { data: existingRecord, error: fetchError } = await supabase
-						.from('orders_past_due_accounts_invoice_tracking')
-						.select('id, email_initialized')
-						.eq('order_id', order.invoice)
-						.single();
-
-					if (fetchError && fetchError.code !== 'PGRST116') { // PGRST116 is "no rows returned"
-						console.error('Error checking existing record:', fetchError);
-						alert(`Email sent successfully, but failed to update tracking: ${fetchError.message}`);
-						return;
-					}
-
-					let trackingError;
-
-					if (existingRecord) {
-						// Record exists, update it
-						const { error } = await supabase
-							.from('orders_past_due_accounts_invoice_tracking')
-							.update({
-								email_initialized: true,
-								updated_at: new Date().toISOString()
-							})
-							.eq('order_id', order.invoice);
-						trackingError = error;
-					} else {
-						// Record doesn't exist, insert it
-						const { error } = await supabase
-							.from('orders_past_due_accounts_invoice_tracking')
-							.insert({
-								order_id: order.invoice,
-								email_initialized: true,
-								does_exists: true,
-								completed: false
-							});
-						trackingError = error;
-					}
-
-					if (trackingError) {
-						console.error('Failed to log email initialization:', trackingError);
-						alert(`Email sent successfully, but failed to update tracking: ${trackingError.message}`);
-					}
-				} catch (trackingErr) {
-					console.error('Error logging email initialization:', trackingErr);
-					alert(`Email sent successfully, but failed to update tracking: ${String(trackingErr)}`);
+				const trackingResult = await markInvoiceEmailInitialized(order.invoice);
+				if (!trackingResult.success) {
+					alert(
+						`Email sent successfully, but failed to update tracking: ${trackingResult.error ?? 'Unknown error'}`
+					);
 				}
 			}
 
